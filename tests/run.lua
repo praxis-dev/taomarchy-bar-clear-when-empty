@@ -1,8 +1,9 @@
 -- Runs the script against a fake Hyprland: lua tests/run.lua
-local monitors, windows, commands, timers, handlers = {}, {}, {}, {}, {}
+local monitors, windows, layers, commands, timers, handlers = {}, {}, {}, {}, {}, {}
 hl = {
   get_monitors = function() return monitors end,
   get_windows = function() return windows end,
+  get_layers = function() return layers end,
   exec_cmd = function(command) commands[#commands + 1] = command end,
   timer = function(callback, options)
     -- The wallpaper check re-arms itself for ever; the tests run it by hand.
@@ -73,5 +74,18 @@ windows = { window(3) }; handlers["window.open"](); settle()
 before = #commands
 wallpaper_check()
 check("solid: nothing to check", #commands, before)
+
+windows = {}; handlers["window.close"](); settle()
+check("empty again: clear", last(), "clear")
+layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-keyboard-panel", mapped = true } }
+handlers["layer.opened"]()
+check("a panel opens: solid at once, without the pause", last(), "solid")
+layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-keyboard-panel", mapped = false } }
+handlers["layer.closed"](); settle()
+check("the panel closes: clear", last(), "clear")
+layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-notifications", mapped = true } }
+before = #commands
+handlers["layer.opened"](); settle()
+check("other shell surfaces do not count", #commands, before)
 
 os.exit(failed and 1 or 0)

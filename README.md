@@ -6,6 +6,10 @@ wallpaper. Once a window is tiled, the bar turns solid, so it reads as one
 piece with the windows below it. The fill and the text fade from one look to
 the other in a quarter of a second.
 
+While a panel of the bar is open (network, audio, a plugin's panel), the bar
+is solid too: a panel is drawn in the theme's own colors and grows out of the
+bar, so the two stay one piece, and the panel's text stays readable.
+
 It is the rule GNOME's top bar and macOS's menu bar follow: see-through over
 the bare desktop, solid when a window sits against it.
 
@@ -42,6 +46,8 @@ At the top of `bar-clear-when-empty.lua`:
 - `M.settle_ms`: how long the windows must stay as they are before the bar
   follows (80). It keeps a window that opens and closes at once from flashing
   the bar.
+- `M.solid_with`: the shell surfaces that keep the bar solid while open, by
+  layer name. The bar's panels by default.
 - `M.wallpaper_check_ms`: while the bar is clear, how often its text color is
   checked against the wallpaper (3000), since a new wallpaper raises no event.
 
@@ -68,6 +74,8 @@ not changed.
 - With several screens there is still one bar look: a tiled window on any
   screen makes every bar solid.
 - A window in fullscreen hides the bar as before.
+- A small popup card (the tray's overflow, the media card) is not a surface
+  the script can see, so the bar stays clear under it.
 - Icons that take the bar's text color follow along. An app's own tray icon
   drawn in a fixed color stays as the app drew it.
 

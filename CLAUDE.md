@@ -26,6 +26,13 @@ commits and the README.
   restricted shell, widget registry and plugin registry, and Omarchy's
   `Bar.qml` needs the real ones. Tried on 2026-12-15. A bar widget cannot set
   the background either: the bar gives plugins a read-only view of it.
+- Panels (`KeyboardPanel`, layer `omarchy-keyboard-panel`) take their text
+  color from the bar and their fill from the theme: over a clear bar with dark
+  text they are dark on dark. Hence solid while one is open, applied on
+  `layer.opened` without the pause. Recoloring the panels to match a clear bar
+  does not work: inside one panel some text follows the bar and some the
+  theme's popup colors. A `PopupCard` is an xdg popup, not a layer, and raises
+  no event here.
 - `shell.toml` is the user's file. Only the section between the two marker
   lines is ours; `solid` must give the file back byte for byte. Write beside
   the file and move into place: the shell reads it the moment it changes, and

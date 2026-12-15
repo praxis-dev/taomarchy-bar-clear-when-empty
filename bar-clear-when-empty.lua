@@ -1,6 +1,7 @@
 -- Bar clear when empty: the bar is clear while the workspace on screen has no
 -- tiled window (an empty desktop, or floating windows only) and solid once a
--- window is tiled, so it reads as one piece with the windows below it.
+-- window is tiled, so it reads as one piece with the windows below it. It is
+-- solid, too, while one of its panels is open.
 --
 -- Loaded by a dofile line in ~/.config/hypr/bindings.lua.
 --
@@ -44,12 +45,29 @@ function M.tiled_in_view()
   return false
 end
 
+-- Surfaces of the shell that keep the bar solid while they are open, by
+-- layer name: the panels that open from the bar. They are drawn in the
+-- theme's own colors and take their text color from the bar, so over a clear
+-- bar with dark text they would be dark on dark; and a panel grows out of the
+-- bar, so the two should be one piece.
+M.solid_with = { ["omarchy-keyboard-panel"] = true }
+
+-- True when one of those surfaces is open.
+function M.panel_open()
+  for _, layer in ipairs(hl.get_layers()) do
+    if layer.mapped and M.solid_with[layer.namespace or ""] then
+      return true
+    end
+  end
+  return false
+end
+
 -- The look last asked for, so the command runs only on a change. Kept across
 -- config reloads, which run this file again.
 taomarchy_bar_clear_look = taomarchy_bar_clear_look or nil
 
 function M.apply()
-  local look = M.tiled_in_view() and "solid" or "clear"
+  local look = (M.tiled_in_view() or M.panel_open()) and "solid" or "clear"
   if look ~= taomarchy_bar_clear_look then
     taomarchy_bar_clear_look = look
     hl.exec_cmd(M.command .. " " .. look)
@@ -94,6 +112,15 @@ local function check_wallpaper()
   end
   hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
 end
+
+-- A panel opening does not wait for the pause: its text is unreadable until
+-- the bar has turned. Closing goes through the pause like everything else.
+hl.on("layer.opened", function()
+  if generation == taomarchy_bar_clear_generation then
+    pcall(M.apply)
+  end
+end)
+hl.on("layer.closed", M.changed)
 
 M.changed()
 hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
