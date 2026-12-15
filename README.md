@@ -18,11 +18,11 @@ Part of taomarchy, an opinionated set of interface tweaks for
 ## Install
 
 ```bash
-git clone https://github.com/praxis-dev/omarchy-bar-clear-when-empty ~/.local/share/omarchy-bar-clear-when-empty
+git clone https://github.com/praxis-dev/taomarchy-bar-clear-when-empty ~/.local/share/taomarchy-bar-clear-when-empty
 cat >> ~/.config/hypr/bindings.lua <<'LUA'
 
 -- Bar clear when empty (remove this line to uninstall).
-dofile(os.getenv("HOME") .. "/.local/share/omarchy-bar-clear-when-empty/bar-clear-when-empty.lua")
+dofile(os.getenv("HOME") .. "/.local/share/taomarchy-bar-clear-when-empty/bar-clear-when-empty.lua")
 LUA
 hyprctl reload
 ```
@@ -34,7 +34,7 @@ To uninstall, remove that line, run `hyprctl reload`, and give the bar its
 fill back for good:
 
 ```bash
-~/.local/share/omarchy-bar-clear-when-empty/bin/bar-look solid
+~/.local/share/taomarchy-bar-clear-when-empty/bin/bar-look solid
 ```
 
 ## Settings
