@@ -42,8 +42,10 @@ check("floating only: clear", last(), "clear")
 windows = { window(1, true), window(2) }; handlers["window.open"](); settle()
 check("tiled on a workspace not shown: still clear", last(), "clear")
 
-monitors = { { active_workspace = { id = 2 } } }; handlers["workspace.active"](); settle()
-check("switch to that workspace: solid", last(), "solid")
+monitors = { { active_workspace = { id = 2 } } }; handlers["workspace.active"]()
+check("switch to that workspace: solid at once, without the pause", last(), "solid")
+local quiet = #commands; settle()
+check("and nothing more after the pause", #commands, quiet)
 
 windows = { window(2, false, { mapped = false }), window(2, false, { hidden = true }) }; handlers["window.close"](); settle()
 check("unmapped and hidden windows do not count", last(), "clear")

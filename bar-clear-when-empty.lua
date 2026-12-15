@@ -18,9 +18,10 @@ M.command = "'" .. here:gsub("'", "'\\''") .. "/bin/bar-look'"
 -- The bar with a tiled window in view: "opaque" or "glassy".
 M.filled = "opaque"
 
--- How long the windows must stay as they are before the bar follows, in
--- milliseconds. It keeps a window that opens and closes at once, or a quick
--- pass over an empty workspace, from flashing the bar.
+-- How long the windows must stay as they are before the bar follows a window
+-- that opened, closed or changed, in milliseconds. It keeps a window that
+-- opens and closes at once from flashing the bar. A change of workspace is
+-- followed at once.
 M.settle_ms = 80
 
 -- True when a tiled window is on a workspace that a screen shows.
@@ -73,14 +74,29 @@ function M.changed()
   end, { type = "oneshot", timeout = M.settle_ms })
 end
 
+-- Another workspace came into view: nothing to wait for.
+function M.switched()
+  if generation == taomarchy_bar_clear_generation then
+    pcall(M.apply)
+  end
+end
+
 for _, event in ipairs({
   "hyprland.start", "config.reloaded",
   "window.open", "window.close", "window.destroy", "window.move_to_workspace",
   "window.update_state", "window.update_rules", "window.fullscreen", "window.active",
+}) do
+  hl.on(event, M.changed)
+end
+for _, event in ipairs({
   "workspace.active", "workspace.move_to_monitor",
   "monitor.added", "monitor.removed", "monitor.focused",
 }) do
-  hl.on(event, M.changed)
+  hl.on(event, function()
+    M.switched()
+    -- Once more after the pause, should the event come before its effect.
+    M.changed()
+  end)
 end
 
 M.changed()

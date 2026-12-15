@@ -2,20 +2,24 @@
 # bar-look clear | solid [opaque|glassy]: takes Omarchy's bar to its clear look
 # or back to a filled one, with a fade.
 #
-# Omarchy's own switch between the two (`omarchy bar background`) jumps. Its
-# bar does fade, fill and text together, when the theme's colors change, and
+# Omarchy's own switch between the two (`omarchy bar background`) jumps, and
+# to clear it lands only after it has worked out a text color. Its bar does
+# fade, fill and text together, when the theme's colors change, and
 # ~/.config/omarchy/shell.toml is a watched source of those. So each change
 # goes in two steps, with the jump hidden where both looks are the same:
 #
 #   to clear:  fade the filled bar to no fill and the wallpaper's text color
-#              (a marked [bar] section in shell.toml), then switch to
-#              Omarchy's clear bar and take the section out again
-#   to solid:  put the section in, switch to the filled bar (which the section
-#              keeps looking clear), then take it out: the bar fades in
+#              (a marked [bar] section at the end of shell.toml); if it is
+#              still wanted a moment later, switch to Omarchy's clear bar and
+#              take the section out once that bar has surely arrived
+#   to solid:  with the section in, switch to the filled bar (which the
+#              section keeps looking clear), then take it out: the bar fades in
 #
-# At rest nothing of this is left in shell.toml, and the clear bar is
-# Omarchy's own: its text follows the wallpaper, and the panels that open
-# from it keep the theme's colors.
+# The section is added with one append and removed with one truncate: the
+# shell acts on those within a few hundredths of a second, and never sees
+# half a file. At rest nothing of this is left in shell.toml, and the clear
+# bar is Omarchy's own: its text follows the wallpaper, and the panels that
+# open from it keep the theme's colors.
 set -euo pipefail
 
 look=${1:-}
@@ -28,20 +32,32 @@ current=${BAR_LOOK_CURRENT:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/curren
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/bar-clear-when-empty
 begin="# bar-clear-when-empty: begin"
 end="# bar-clear-when-empty: end"
-# Pauses, in seconds. The shell picks up a changed file in 0.1 to 0.3 s and
+# Pauses, in seconds. The shell picks up the section in about 0.05 s and
 # fades for 0.25 s; its command for the background takes 0.2 s.
-# The section must be in and faded before the filled bar arrives under it.
-lead=${BAR_LOOK_LEAD:-0.2}
-# The fade to clear must be over before the switch to Omarchy's clear bar.
-faded=${BAR_LOOK_FADED:-0.42}
-# The switch must have arrived before the section goes: unseen on the way to
-# clear, so it can be generous; on the way to solid it delays the fade.
-to_clear=${BAR_LOOK_AFTER_CLEAR:-0.15}
+# The section must be in before the filled bar arrives under it.
+lead=${BAR_LOOK_LEAD:-0.3}
+# How long the bar stays clear by the section alone before the switch to
+# Omarchy's clear bar. The fade must be over by then (0.3 s). Until then a
+# return to solid is only the section going, which starts at once; after the
+# switch it has to wait for Omarchy's switch back, about a second.
+stay=${BAR_LOOK_STAY:-0.8}
+# The filled bar must have arrived before the section goes and the fade starts.
 to_solid=${BAR_LOOK_AFTER_SOLID:-0.05}
+# Omarchy's clear bar arrives when its own text color is worked out, 0.3 s or
+# more after the switch, and starts over if the theme's text color changes
+# before that. A section taken out too early shows the theme's fill for a
+# moment (a dark blink). Nothing is seen of this wait, so it is generous.
+arrived=${BAR_LOOK_ARRIVED:-1.5}
 
 mkdir -p "$(dirname "$style")" "$cache"
+# The newest request wins: every run leaves its mark, and a run that finds
+# another's mark at one of its steps stops there.
+mark="$look $$ $RANDOM"
+printf '%s\n' "$mark" > "$cache/wanted"
+newest() { [[ $(<"$cache/wanted") == "$mark" ]]; }
 exec 9>"$cache/lock"
 flock 9
+newest || exit 0
 
 hex() { [[ $1 =~ ^#[0-9A-Fa-f]{6}$ ]]; }
 # A color of the theme: from its shell.toml [bar] section, else its colors.toml.
@@ -62,7 +78,7 @@ text_for_wallpaper() {
   contrast=$(theme_color background background) || return 1
   wallpaper=$(readlink -f "$current/background" 2>/dev/null) || return 1
   [[ -f $wallpaper ]] || return 1
-  position=$(omarchy bar position 2>/dev/null || echo top)
+  position=$(omarchy-bar position 2>/dev/null || echo top)
   size=$(hyprctl layers -j 2>/dev/null | jq -r --arg p "$position" '
     [.[] | .levels[]? | .[]? | select(.namespace | test("bar"; "i")) | if ($p == "left" or $p == "right") then .w else .h end] | map(select(. > 0)) | min // 28' 2>/dev/null || echo 28)
   [[ $size =~ ^[0-9]+$ ]] || size=28
@@ -78,53 +94,102 @@ text_for_wallpaper() {
   echo "$answer"
 }
 
-# Writes shell.toml with the given section at its end, or without one. Beside
-# the file and moved into place: the shell reads the file the moment it
-# changes and must never see half of it.
-write_section() {
-  local section=$1 old="" rest new tmp
-  [[ -r $style ]] && old=$(<"$style")
-  # The file without the section, and without the blank lines that led to it.
-  rest=$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' <<<"$old" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-  if [[ -n $section ]]; then new=$rest${rest:+$'\n\n'}$section; else new=$rest; fi
-  [[ $new == "$old" ]] && return 0
+has_section() { [[ -r $style ]] && grep -qxF "$begin" "$style"; }
+
+# Adds the section at the end of shell.toml, in one append.
+add_section() {
+  local section=$1 gap=$'\n'
+  has_section && return 0
+  if [[ ! -s $style ]]; then gap=""
+  elif [[ -n $(tail -c1 "$style") ]]; then gap=$'\n\n'; fi
+  printf '%s%s\n' "$gap" "$section" >> "$style"
+}
+
+# Takes the section out. Ours sits at the end, after one blank line, so one
+# truncate gives the file back as it was. A section found elsewhere (the file
+# was edited meanwhile) is cut out of a copy that is moved into place, so the
+# shell never reads half a file.
+remove_section() {
+  local at size tmp
+  has_section || return 0
+  at=$(grep -bxF "$begin" "$style" | tail -n1 | cut -d: -f1)
+  size=$(stat -c %s "$style")
+  if [[ $(tail -n1 "$style") == "$end" && -z $(tail -c1 "$style") ]] &&
+     (( $(grep -cxF "$begin" "$style") == 1 )); then
+    if (( at >= 2 )) && [[ -z $(head -c "$at" "$style" | tail -c2 | tr -d '\n') ]]; then at=$((at - 1)); fi
+    truncate -s "$at" "$style"
+    return 0
+  fi
   tmp=$(mktemp "$style.XXXXXX")
-  printf '%s\n' "$new" > "$tmp"
-  [[ -e $style ]] && chmod --reference="$style" "$tmp"
+  # Without the section and the one blank line that led to it.
+  awk -v b="$begin" -v e="$end" '
+    $0 == b { skip = 1; if (blank > 0) blank--; next }
+    skip { if ($0 == e) skip = 0; next }
+    $0 == "" { blank++; next }
+    { while (blank > 0) { print ""; blank-- } print }
+    END { while (blank > 0) { print ""; blank-- } }' "$style" > "$tmp"
+  chmod --reference="$style" "$tmp"
   mv "$tmp" "$style"
 }
 
-# The section that makes a filled bar look like the clear one.
+# The section that makes a filled bar look like the clear one. Kept ready for
+# the wallpaper and theme in use, so going clear starts without a wait.
 clear_section() {
-  local answer
+  local sign answer section
+  sign=$(stat -L -c '%n %Y %s' "$current/background" "$current/theme/colors.toml" 2>/dev/null; stat -L -c '%Y' "$current/theme/shell.toml" 2>/dev/null) || true
+  if [[ -n $sign && -r $cache/section && -r $cache/section.for && $(<"$cache/section.for") == "$sign" ]]; then
+    cat "$cache/section"
+    return 0
+  fi
   answer=$(text_for_wallpaper) || return 1
   if [[ $answer == mist ]]; then
-    printf '%s\n[bar]\nbackground-alpha = 0\n%s' "$begin" "$end"
+    section=$(printf '%s\n[bar]\nbackground-alpha = 0\n%s' "$begin" "$end")
   else
-    printf '%s\n[bar]\nbackground-alpha = 0\ntext = "%s"\n%s' "$begin" "$answer" "$end"
+    section=$(printf '%s\n[bar]\nbackground-alpha = 0\ntext = "%s"\n%s' "$begin" "$answer" "$end")
   fi
+  printf '%s\n' "$section" > "$cache/section"
+  printf '%s\n' "$sign" > "$cache/section.for"
+  printf '%s\n' "$section"
 }
 
-now=$(omarchy bar background 2>/dev/null || echo opaque)
+# Takes the section out once Omarchy's clear bar has arrived, unless another
+# request came first. Runs on after this command has returned.
+remove_section_later() {
+  (
+    exec 9>&-
+    sleep "$arrived"
+    exec 9>"$cache/lock"
+    flock 9
+    if newest; then remove_section; fi
+  ) >/dev/null 2>&1 &
+}
+
+now=$(omarchy-bar background 2>/dev/null || echo opaque)
 
 if [[ $look == clear ]]; then
   if [[ $now != none ]]; then
     # No answer for the wallpaper (none set, no theme colors): the bar keeps its fill.
-    section=$(clear_section) || { write_section ""; exit 0; }
-    write_section "$section"
-    sleep "$faded"
-    omarchy bar background none >/dev/null
-    sleep "$to_clear"
+    section=$(clear_section) || { remove_section; exit 0; }
+    add_section "$section"
+    # A solid asked for meanwhile takes the section out again: the bar fades
+    # back, and this run makes way for it at once.
+    printf -v until '%.0f' "${stay}e6"
+    until=$(( ${EPOCHREALTIME/[.,]/} + until ))
+    while (( ${EPOCHREALTIME/[.,]/} < until )); do
+      sleep 0.04
+      newest || exit 0
+    done
+    omarchy-bar background none >/dev/null
   fi
-  write_section ""
+  if has_section; then remove_section_later; fi
 else
   if [[ $now == none ]]; then
-    if section=$(clear_section); then
-      write_section "$section"
+    if ! has_section && section=$(clear_section); then
+      add_section "$section"
       sleep "$lead"
     fi
-    omarchy bar background "$filled" >/dev/null
+    omarchy-bar background "$filled" >/dev/null
     sleep "$to_solid"
   fi
-  write_section ""
+  remove_section
 fi
