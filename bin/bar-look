@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# bar-look clear|solid: makes Omarchy's bar clear or gives it back its fill.
+#
+# Clear is a marked [bar] section at the end of ~/.config/omarchy/shell.toml
+# with the fill's opacity at 0 and a text color that reads on the wallpaper;
+# solid removes the section. The shell watches that file and moves the bar's
+# colors to the new ones with its own fade, fill and text together.
+set -euo pipefail
+
+look=${1:-}
+[[ $look == clear || $look == solid ]] || { echo "usage: bar-look clear|solid" >&2; exit 2; }
+
+style=${BAR_LOOK_STYLE:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.toml}
+current=${BAR_LOOK_CURRENT:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/bar-clear-when-empty
+begin="# bar-clear-when-empty: begin"
+end="# bar-clear-when-empty: end"
+# The fill left behind the text on a wallpaper too busy for any one text color.
+busy_alpha=0.6
+
+mkdir -p "$(dirname "$style")" "$cache"
+exec 9>"$cache/lock"
+flock 9
+
+hex() { [[ $1 =~ ^#[0-9A-Fa-f]{6}$ ]]; }
+# A color of the theme: from its shell.toml [bar] section, else its colors.toml.
+theme_color() { # bar-key palette-key
+  local value=""
+  [[ -r $current/theme/shell.toml ]] && value=$(awk -v key="$1" '
+    /^\[/ { inside = ($0 ~ /^\[bar\]/) }
+    inside && $1 == key { gsub(/["'\'']/, "", $3); print $3; exit }' "$current/theme/shell.toml")
+  hex "$value" || value=$(awk -v key="$2" '$1 == key { gsub(/["'\'']/, "", $3); print $3; exit }' "$current/theme/colors.toml" 2>/dev/null || true)
+  hex "$value" && echo "$value"
+}
+
+# The text color for the wallpaper under the bar, or "mist" when none reads:
+# Omarchy's own answer (the one its clear bar uses), kept per wallpaper.
+text_for_wallpaper() {
+  local text contrast wallpaper position size key answer
+  text=$(theme_color text foreground) || return 1
+  contrast=$(theme_color background background) || return 1
+  wallpaper=$(readlink -f "$current/background" 2>/dev/null) || return 1
+  [[ -f $wallpaper ]] || return 1
+  position=$(omarchy bar position 2>/dev/null || echo top)
+  size=$(hyprctl layers -j 2>/dev/null | jq -r --arg p "$position" '
+    [.[] | .levels[]? | .[]? | select(.namespace | test("bar"; "i")) | if ($p == "left" or $p == "right") then .w else .h end] | map(select(. > 0)) | min // 28' 2>/dev/null || echo 28)
+  [[ $size =~ ^[0-9]+$ ]] || size=28
+  key=$(printf '%s\n' "$wallpaper" "$(stat -c %y "$wallpaper")" "$text" "$contrast" "$position" "$size" | sha1sum | cut -c1-16)
+  if [[ -r $cache/$key ]]; then
+    answer=$(<"$cache/$key")
+  else
+    answer=$(omarchy-bar-text-color "$position" "$size" "$text" "$contrast" 2>/dev/null) || return 1
+    find "$cache" -type f -name '????????????????' -mtime +30 -delete 2>/dev/null || true
+    printf '%s\n' "$answer" > "$cache/$key"
+  fi
+  [[ $answer == mist ]] || hex "$answer" || return 1
+  echo "$answer"
+}
+
+section=""
+if [[ $look == clear ]]; then
+  if answer=$(text_for_wallpaper); then
+    if [[ $answer == mist ]]; then
+      section=$(printf '%s\n[bar]\nbackground-alpha = %s\n%s' "$begin" "$busy_alpha" "$end")
+    else
+      section=$(printf '%s\n[bar]\nbackground-alpha = 0\ntext = "%s"\n%s' "$begin" "$answer" "$end")
+    fi
+  fi
+  # No answer (no wallpaper, no theme colors): the bar keeps its fill.
+fi
+
+old=""
+[[ -r $style ]] && old=$(<"$style")
+# The file without the section, and without the blank lines that led to it.
+rest=$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' <<<"$old" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+if [[ -n $section ]]; then
+  new=$rest${rest:+$'\n\n'}$section
+else
+  new=$rest
+fi
+[[ $new == "$old" ]] && exit 0
+
+# Written beside the file and moved into place: the shell reads the file the
+# moment it changes and must never see half of it.
+tmp=$(mktemp "$style.XXXXXX")
+printf '%s\n' "$new" > "$tmp"
+[[ -e $style ]] && chmod --reference="$style" "$tmp"
+mv "$tmp" "$style"

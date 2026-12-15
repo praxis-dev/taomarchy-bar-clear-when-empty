@@ -4,23 +4,26 @@
 --
 -- Loaded by a dofile line in ~/.config/hypr/bindings.lua.
 --
--- How it works: Omarchy's bar already has both looks (`omarchy bar background
--- none` and `opaque`), and in the clear one it reads the wallpaper to pick
--- dark or light text. This script only chooses between them: after every
--- change to the windows or the workspace it checks whether a tiled window is
--- in view, and runs the command when the answer changed.
+-- How it works: after every change to the windows or the workspace it checks
+-- whether a tiled window is in view, and when the answer changed it runs
+-- bin/bar-look, which makes the bar clear or solid through Omarchy's style
+-- file. The shell fades the fill and the text to the new colors by itself.
 
 local M = {}
 
--- The bar's background with no tiled window in view, and with one: "none"
--- (clear), "glassy" or "opaque".
-M.empty = "none"
-M.tiled = "opaque"
+-- The command that changes the bar; it takes "clear" or "solid".
+local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+M.command = "'" .. here:gsub("'", "'\\''") .. "/bin/bar-look'"
+
+-- While the bar is clear, how often to check that its text still suits the
+-- wallpaper, in milliseconds: a new wallpaper raises no event. The check
+-- costs one short command and writes nothing unless the wallpaper changed.
+M.wallpaper_check_ms = 3000
 
 -- How long the windows must stay as they are before the bar follows, in
 -- milliseconds. It keeps a window that opens and closes at once, or a quick
 -- pass over an empty workspace, from flashing the bar.
-M.settle_ms = 150
+M.settle_ms = 80
 
 -- True when a tiled window is on a workspace that a screen shows.
 function M.tiled_in_view()
@@ -46,10 +49,10 @@ end
 taomarchy_bar_clear_look = taomarchy_bar_clear_look or nil
 
 function M.apply()
-  local look = M.tiled_in_view() and M.tiled or M.empty
+  local look = M.tiled_in_view() and "solid" or "clear"
   if look ~= taomarchy_bar_clear_look then
     taomarchy_bar_clear_look = look
-    hl.exec_cmd("omarchy bar background " .. look)
+    hl.exec_cmd(M.command .. " " .. look)
   end
 end
 
@@ -82,6 +85,17 @@ for _, event in ipairs({
   hl.on(event, M.changed)
 end
 
+local function check_wallpaper()
+  if generation ~= taomarchy_bar_clear_generation then
+    return
+  end
+  if taomarchy_bar_clear_look == "clear" then
+    hl.exec_cmd(M.command .. " clear")
+  end
+  hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
+end
+
 M.changed()
+hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
 
 return M
