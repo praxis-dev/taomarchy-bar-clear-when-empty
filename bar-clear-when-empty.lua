@@ -1,14 +1,13 @@
 -- Bar clear when empty: the bar is clear while the workspace on screen has no
 -- tiled window (an empty desktop, or floating windows only) and solid once a
--- window is tiled, so it reads as one piece with the windows below it. It is
--- solid, too, while one of its panels is open.
+-- window is tiled, so it reads as one piece with the windows below it.
 --
 -- Loaded by a dofile line in ~/.config/hypr/bindings.lua.
 --
 -- How it works: after every change to the windows or the workspace it checks
 -- whether a tiled window is in view, and when the answer changed it runs
--- bin/bar-look, which makes the bar clear or solid through Omarchy's style
--- file. The shell fades the fill and the text to the new colors by itself.
+-- bin/bar-look, which takes Omarchy's bar to its clear look or back to a
+-- filled one, with a fade.
 
 local M = {}
 
@@ -16,10 +15,8 @@ local M = {}
 local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
 M.command = "'" .. here:gsub("'", "'\\''") .. "/bin/bar-look'"
 
--- While the bar is clear, how often to check that its text still suits the
--- wallpaper, in milliseconds: a new wallpaper raises no event. The check
--- costs one short command and writes nothing unless the wallpaper changed.
-M.wallpaper_check_ms = 3000
+-- The bar with a tiled window in view: "opaque" or "glassy".
+M.filled = "opaque"
 
 -- How long the windows must stay as they are before the bar follows, in
 -- milliseconds. It keeps a window that opens and closes at once, or a quick
@@ -45,29 +42,12 @@ function M.tiled_in_view()
   return false
 end
 
--- Surfaces of the shell that keep the bar solid while they are open, by
--- layer name: the panels that open from the bar. They are drawn in the
--- theme's own colors and take their text color from the bar, so over a clear
--- bar with dark text they would be dark on dark; and a panel grows out of the
--- bar, so the two should be one piece.
-M.solid_with = { ["omarchy-keyboard-panel"] = true }
-
--- True when one of those surfaces is open.
-function M.panel_open()
-  for _, layer in ipairs(hl.get_layers()) do
-    if layer.mapped and M.solid_with[layer.namespace or ""] then
-      return true
-    end
-  end
-  return false
-end
-
 -- The look last asked for, so the command runs only on a change. Kept across
 -- config reloads, which run this file again.
 taomarchy_bar_clear_look = taomarchy_bar_clear_look or nil
 
 function M.apply()
-  local look = (M.tiled_in_view() or M.panel_open()) and "solid" or "clear"
+  local look = M.tiled_in_view() and "solid " .. M.filled or "clear"
   if look ~= taomarchy_bar_clear_look then
     taomarchy_bar_clear_look = look
     hl.exec_cmd(M.command .. " " .. look)
@@ -103,26 +83,6 @@ for _, event in ipairs({
   hl.on(event, M.changed)
 end
 
-local function check_wallpaper()
-  if generation ~= taomarchy_bar_clear_generation then
-    return
-  end
-  if taomarchy_bar_clear_look == "clear" then
-    hl.exec_cmd(M.command .. " clear")
-  end
-  hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
-end
-
--- A panel opening does not wait for the pause: its text is unreadable until
--- the bar has turned. Closing goes through the pause like everything else.
-hl.on("layer.opened", function()
-  if generation == taomarchy_bar_clear_generation then
-    pcall(M.apply)
-  end
-end)
-hl.on("layer.closed", M.changed)
-
 M.changed()
-hl.timer(check_wallpaper, { type = "oneshot", timeout = M.wallpaper_check_ms })
 
 return M

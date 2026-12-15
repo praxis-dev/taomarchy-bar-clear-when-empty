@@ -5,10 +5,7 @@ hl = {
   get_windows = function() return windows end,
   get_layers = function() return layers end,
   exec_cmd = function(command) commands[#commands + 1] = command end,
-  timer = function(callback, options)
-    -- The wallpaper check re-arms itself for ever; the tests run it by hand.
-    if options and options.timeout >= 1000 then wallpaper_check = callback else timers[#timers + 1] = callback end
-  end,
+  timer = function(callback) timers[#timers + 1] = callback end,
   on = function(event, handler) handlers[event] = handler end,
 }
 local function settle() local due = timers; timers = {}; for _, callback in ipairs(due) do callback() end end
@@ -23,7 +20,7 @@ local function check(label, got, expected)
   if got == expected then print("ok   " .. label)
   else print(("FAIL %s: got %s, expected %s"):format(label, tostring(got), tostring(expected))); failed = true end
 end
-local function last() return (commands[#commands] or ""):match("(%a+)$") end
+local function last() return (commands[#commands] or ""):match("' (%a+)") end
 
 local here = arg[0]:match("^(.*)/tests/[^/]+$") or "."
 monitors = { { active_workspace = { id = 1 } } }
@@ -67,25 +64,10 @@ check("after a config reload one command per change", #commands, before + 1)
 
 check("the command is this folder's bar-look", commands[#commands], "'" .. here .. "/bin/bar-look' clear")
 
-before = #commands
-wallpaper_check()
-check("clear: the wallpaper is checked", #commands, before + 1)
 windows = { window(3) }; handlers["window.open"](); settle()
-before = #commands
-wallpaper_check()
-check("solid: nothing to check", #commands, before)
-
-windows = {}; handlers["window.close"](); settle()
-check("empty again: clear", last(), "clear")
-layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-keyboard-panel", mapped = true } }
-handlers["layer.opened"]()
-check("a panel opens: solid at once, without the pause", last(), "solid")
-layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-keyboard-panel", mapped = false } }
-handlers["layer.closed"](); settle()
-check("the panel closes: clear", last(), "clear")
-layers = { { namespace = "omarchy-bar", mapped = true }, { namespace = "omarchy-notifications", mapped = true } }
-before = #commands
-handlers["layer.opened"](); settle()
-check("other shell surfaces do not count", #commands, before)
+check("solid names the filled look", commands[#commands], "'" .. here .. "/bin/bar-look' solid opaque")
+M.filled, second.filled = "glassy", "glassy"
+windows = {}; handlers["window.close"](); settle(); windows = { window(3) }; handlers["window.open"](); settle()
+check("the filled look is a setting", commands[#commands], "'" .. here .. "/bin/bar-look' solid glassy")
 
 os.exit(failed and 1 or 0)

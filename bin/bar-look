@@ -1,22 +1,43 @@
 #!/usr/bin/env bash
-# bar-look clear|solid: makes Omarchy's bar clear or gives it back its fill.
+# bar-look clear | solid [opaque|glassy]: takes Omarchy's bar to its clear look
+# or back to a filled one, with a fade.
 #
-# Clear is a marked [bar] section at the end of ~/.config/omarchy/shell.toml
-# with the fill's opacity at 0 and a text color that reads on the wallpaper;
-# solid removes the section. The shell watches that file and moves the bar's
-# colors to the new ones with its own fade, fill and text together.
+# Omarchy's own switch between the two (`omarchy bar background`) jumps. Its
+# bar does fade, fill and text together, when the theme's colors change, and
+# ~/.config/omarchy/shell.toml is a watched source of those. So each change
+# goes in two steps, with the jump hidden where both looks are the same:
+#
+#   to clear:  fade the filled bar to no fill and the wallpaper's text color
+#              (a marked [bar] section in shell.toml), then switch to
+#              Omarchy's clear bar and take the section out again
+#   to solid:  put the section in, switch to the filled bar (which the section
+#              keeps looking clear), then take it out: the bar fades in
+#
+# At rest nothing of this is left in shell.toml, and the clear bar is
+# Omarchy's own: its text follows the wallpaper, and the panels that open
+# from it keep the theme's colors.
 set -euo pipefail
 
 look=${1:-}
-[[ $look == clear || $look == solid ]] || { echo "usage: bar-look clear|solid" >&2; exit 2; }
+filled=${2:-opaque}
+[[ $look == clear || $look == solid ]] && [[ $filled == opaque || $filled == glassy ]] ||
+  { echo "usage: bar-look clear | solid [opaque|glassy]" >&2; exit 2; }
 
 style=${BAR_LOOK_STYLE:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.toml}
 current=${BAR_LOOK_CURRENT:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current}
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/bar-clear-when-empty
 begin="# bar-clear-when-empty: begin"
 end="# bar-clear-when-empty: end"
-# The fill left behind the text on a wallpaper too busy for any one text color.
-busy_alpha=0.6
+# Pauses, in seconds. The shell picks up a changed file in 0.1 to 0.3 s and
+# fades for 0.25 s; its command for the background takes 0.2 s.
+# The section must be in and faded before the filled bar arrives under it.
+lead=${BAR_LOOK_LEAD:-0.2}
+# The fade to clear must be over before the switch to Omarchy's clear bar.
+faded=${BAR_LOOK_FADED:-0.42}
+# The switch must have arrived before the section goes: unseen on the way to
+# clear, so it can be generous; on the way to solid it delays the fade.
+to_clear=${BAR_LOOK_AFTER_CLEAR:-0.15}
+to_solid=${BAR_LOOK_AFTER_SOLID:-0.05}
 
 mkdir -p "$(dirname "$style")" "$cache"
 exec 9>"$cache/lock"
@@ -57,32 +78,53 @@ text_for_wallpaper() {
   echo "$answer"
 }
 
-section=""
-if [[ $look == clear ]]; then
-  if answer=$(text_for_wallpaper); then
-    if [[ $answer == mist ]]; then
-      section=$(printf '%s\n[bar]\nbackground-alpha = %s\n%s' "$begin" "$busy_alpha" "$end")
-    else
-      section=$(printf '%s\n[bar]\nbackground-alpha = 0\ntext = "%s"\n%s' "$begin" "$answer" "$end")
-    fi
+# Writes shell.toml with the given section at its end, or without one. Beside
+# the file and moved into place: the shell reads the file the moment it
+# changes and must never see half of it.
+write_section() {
+  local section=$1 old="" rest new tmp
+  [[ -r $style ]] && old=$(<"$style")
+  # The file without the section, and without the blank lines that led to it.
+  rest=$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' <<<"$old" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+  if [[ -n $section ]]; then new=$rest${rest:+$'\n\n'}$section; else new=$rest; fi
+  [[ $new == "$old" ]] && return 0
+  tmp=$(mktemp "$style.XXXXXX")
+  printf '%s\n' "$new" > "$tmp"
+  [[ -e $style ]] && chmod --reference="$style" "$tmp"
+  mv "$tmp" "$style"
+}
+
+# The section that makes a filled bar look like the clear one.
+clear_section() {
+  local answer
+  answer=$(text_for_wallpaper) || return 1
+  if [[ $answer == mist ]]; then
+    printf '%s\n[bar]\nbackground-alpha = 0\n%s' "$begin" "$end"
+  else
+    printf '%s\n[bar]\nbackground-alpha = 0\ntext = "%s"\n%s' "$begin" "$answer" "$end"
   fi
-  # No answer (no wallpaper, no theme colors): the bar keeps its fill.
-fi
+}
 
-old=""
-[[ -r $style ]] && old=$(<"$style")
-# The file without the section, and without the blank lines that led to it.
-rest=$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' <<<"$old" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-if [[ -n $section ]]; then
-  new=$rest${rest:+$'\n\n'}$section
+now=$(omarchy bar background 2>/dev/null || echo opaque)
+
+if [[ $look == clear ]]; then
+  if [[ $now != none ]]; then
+    # No answer for the wallpaper (none set, no theme colors): the bar keeps its fill.
+    section=$(clear_section) || { write_section ""; exit 0; }
+    write_section "$section"
+    sleep "$faded"
+    omarchy bar background none >/dev/null
+    sleep "$to_clear"
+  fi
+  write_section ""
 else
-  new=$rest
+  if [[ $now == none ]]; then
+    if section=$(clear_section); then
+      write_section "$section"
+      sleep "$lead"
+    fi
+    omarchy bar background "$filled" >/dev/null
+    sleep "$to_solid"
+  fi
+  write_section ""
 fi
-[[ $new == "$old" ]] && exit 0
-
-# Written beside the file and moved into place: the shell reads the file the
-# moment it changes and must never see half of it.
-tmp=$(mktemp "$style.XXXXXX")
-printf '%s\n' "$new" > "$tmp"
-[[ -e $style ]] && chmod --reference="$style" "$tmp"
-mv "$tmp" "$style"

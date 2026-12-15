@@ -5,8 +5,9 @@ commits and the README.
 
 - `bar-clear-when-empty.lua`: decides between clear and solid and runs
   `bin/bar-look`; loaded by a dofile line in `~/.config/hypr/bindings.lua`
-- `bin/bar-look clear|solid`: adds or removes the marked `[bar]` section in
-  `~/.config/omarchy/shell.toml`
+- `bin/bar-look clear | solid [opaque|glassy]`: fades the bar through a marked
+  `[bar]` section in `~/.config/omarchy/shell.toml` and switches
+  `omarchy bar background` while both looks are the same
 - `tests/run.lua`: the script against a fake `hl`; `tests/bar-look.sh`: the
   command against a scratch file, theme and wallpaper tool
 
@@ -15,26 +16,35 @@ commits and the README.
 - The fade is Omarchy's own: `Behavior on background` and `on barForeground`
   in its `Bar.qml` (250 ms) act when the theme colors change, and the user's
   `shell.toml` is a watched source of them (`bar.background-alpha`,
-  `bar.text`). Measured: the fade starts about 120 ms after the file is
-  written and ends by 310 ms.
-- Do not switch the bar with `omarchy bar background none|opaque`: that change
-  jumps by design (see the comment above `colorFadeDuration` in `Bar.qml`),
-  and in Omarchy's clear mode icons that take the theme's text color, not the
-  bar's, vanish on a light wallpaper. The first version did this.
+  `bar.text`). `omarchy bar background none|opaque` alone jumps by design (see
+  the comment above `colorFadeDuration` in `Bar.qml`).
+- The clear bar at rest must be Omarchy's own (`background none`), not a
+  filled bar held clear by the section. With the section, panels
+  (`KeyboardPanel`) take the section's dark text onto their dark fill. The owner
+  rejected turning the bar solid while a panel is open (2026-12-15): a panel
+  on an empty screen opens as usual and the bar stays clear. Both earlier
+  versions are in the history.
+- Hence two steps each way, with the switch hidden where both looks match.
+  Measured on Omarchy 4.6: the shell applies a changed `shell.toml` 0.12 to
+  0.3 s after the write, `omarchy bar background <x>` takes 0.2 s and is
+  applied about 0.05 s after it returns. To solid, the section must be in
+  and faded before the switch lands: a lead under 0.2 s shows a grey flash
+  (0.16 s: faint; 0.06 s: plain). The fade to solid starts about 0.8 s after
+  the command. Check any change of the pauses frame by frame (`grim -g` on a
+  bar pixel in a loop).
+- In Omarchy's clear bar a widget must draw with `bar.barForeground` (the
+  wallpaper's color); `bar.foreground` is the theme's and vanishes on a light
+  wallpaper. Widgets that got this wrong are fixed in their own repos.
 - Do not copy or patch Omarchy's bar. A copy of it selected with `omarchy bar
   use` draws nothing: the shell hands a bar outside `/usr/share/omarchy` a
   restricted shell, widget registry and plugin registry, and Omarchy's
   `Bar.qml` needs the real ones. Tried on 2026-12-15. A bar widget cannot set
   the background either: the bar gives plugins a read-only view of it.
-- Panels (`KeyboardPanel`, layer `omarchy-keyboard-panel`) take their text
-  color from the bar and their fill from the theme: over a clear bar with dark
-  text they are dark on dark. Hence solid while one is open, applied on
-  `layer.opened` without the pause. Recoloring the panels to match a clear bar
-  does not work: inside one panel some text follows the bar and some the
-  theme's popup colors. A `PopupCard` is an xdg popup, not a layer, and raises
-  no event here.
+- Omarchy fills a clear bar by itself while the Quake console is down
+  (`consoleBlend` in `Bar.qml`); nothing outside the shell can drive that.
 - `shell.toml` is the user's file. Only the section between the two marker
-  lines is ours; `solid` must give the file back byte for byte. Write beside
+  lines is ours, and only during a change; every run must give the file back
+  byte for byte. Write beside
   the file and move into place: the shell reads it the moment it changes, and
   a half-written settings file sends the shell back to its defaults.
 - The shell's reader of that file goes line by line and accepts a second
@@ -42,8 +52,7 @@ commits and the README.
 - `omarchy-bar-text-color` is Omarchy's internal tool; when it gives no usable
   answer the bar keeps its fill.
 - The command runs only when the look changes, after `settle_ms` without
-  further change; the wallpaper check runs it while clear and writes nothing
-  unless the wallpaper changed.
+  further change. Runs queue on a lock, so the last one asked for wins.
 - Handlers of an earlier load stay registered after a config reload; the
   generation counter makes only the newest load act. The look last asked for
   is a global, so a reload does not run the command again.
